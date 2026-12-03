@@ -8,14 +8,33 @@ from urllib.parse import urlparse, urljoin
 from datetime import datetime
 from bs4 import BeautifulSoup
 import logging
+import os
 import numpy as np
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-# API keys (replace with valid keys)
-GOOGLE_API_KEY = "Paste Your Own"  # Get from https://console.developers.google.com/
-OPENPAGERANK_API_KEY = "cPaste Your Own"
+# Coding used by every extracted feature: 1 = phishing indicator, 0 = suspicious or
+# unavailable, -1 = legitimate. predict_ensemble.py converts these values to the UCI
+# coding the model was trained on (see dwgf_config.json).
+
+
+def _read_key(name):
+    """API keys come from Streamlit secrets or environment variables, never from source code."""
+    value = os.environ.get(name, "")
+    if not value:
+        try:
+            import streamlit as st
+            value = st.secrets.get(name, "")
+        except Exception:
+            value = ""
+    return value.strip()
+
+
+# Google Safe Browsing key: https://console.developers.google.com/
+GOOGLE_API_KEY = _read_key("GOOGLE_SAFE_BROWSING_KEY")
+# Open PageRank key: https://www.domcop.com/openpagerank/
+OPENPAGERANK_API_KEY = _read_key("OPENPAGERANK_API_KEY")
 
 
 # Feature names as per UCI dataset
@@ -53,7 +72,9 @@ FEATURE_NAMES = [
 ]
 
 def check_google_safe_browsing(url):
-    """Check if URL is listed in Google Safe Browsing."""
+    """Check if URL is listed in Google Safe Browsing (0 = unavailable without a key)."""
+    if not GOOGLE_API_KEY:
+        return 0
     try:
         api_url = f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={GOOGLE_API_KEY}"
         payload = {
@@ -71,10 +92,12 @@ def check_google_safe_browsing(url):
         return result
     except Exception as e:
         logging.error(f"Google Safe Browsing error: {e}")
-        return 1  # Default to phishing as per original
+        return 0  # Unavailable
 
 def get_pagerank(domain):
-    """Check PageRank using OpenPageRank API."""
+    """Check PageRank using OpenPageRank API (0 = unavailable without a key)."""
+    if not OPENPAGERANK_API_KEY:
+        return 0
     try:
         headers = {'API-OPR': OPENPAGERANK_API_KEY}
         pagerank_url = f"https://openpagerank.com/api/v1.0/getPageRank?domains[]={domain}"
@@ -86,7 +109,7 @@ def get_pagerank(domain):
         return result
     except Exception as e:
         logging.error(f"PageRank error: {e}")
-        return 1  # Default to phishing as per original
+        return 0  # Unavailable
 
 def get_traffic_rank(domain):
     """Placeholder for website traffic (replacing Alexa API)."""
@@ -185,10 +208,11 @@ def extract_features(url):
     logging.debug(f"Feature 6 (Dash in Domain): {result}")
 
     # 7. Sub Domain and Multi Sub Domains
-    # >2 dots → phishing (-1), 2 dots → suspicious (0), ≤1 dot → legitimate (1)
+    # Same coding as every other feature (and as the D4_V collection):
+    # >2 dots → phishing (1), 2 dots → suspicious (0), ≤1 dot → legitimate (-1)
     clean_domain = subdomain.replace("www.", "") if subdomain else ""
     dot_count = clean_domain.count('.')
-    result = -1 if dot_count > 2 else 0 if dot_count == 2 else 1
+    result = 1 if dot_count > 2 else 0 if dot_count == 2 else -1
     features.append(result)
     logging.debug(f"Feature 7 (Subdomains): {result}")
 

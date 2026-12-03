@@ -9,30 +9,52 @@ Created By Mrinal Basak Shuvo
 
 ## Overview
 
-This is a machine learning-powered Streamlit app to detect phishing URLs.  
-It leverages feature extraction techniques and explains predictions using SHAP (SHapley Additive exPlanations).
+This Streamlit app extracts URL, domain, page and reputation features from a submitted URL, scores it with a DWGF (Dynamic Weighted Gradient Fusion) ensemble, and explains the decision with SHAP (SHapley Additive exPlanations).
+
+---
+
+## Model
+
+- **Ensemble:** random forest, XGBoost and LightGBM. Their phishing probabilities are averaged with DWGF weights (0.050 / 0.719 / 0.231), and a URL is flagged as phishing at a fused probability of 0.53 or above.
+- **Training data:** the 24 UCI phishing-website features that the extractor also measures, using the grouped training, selection and calibration partitions of the revised paper. Excluded: website traffic, backlinks and Google Index (placeholders or constant in the extractor) and port, right-click and iframe (not extracted).
+- **Feature coding:** the extractor codes each feature as 1 = phishing indicator, 0 = suspicious or unavailable, −1 = legitimate. `predict_ensemble.py` converts each value to the UCI level with the same risk direction. The mapping is stored in `dwgf_config.json` and was built from UCI training rows only.
+- **Reported accuracy:** 93.54% on the grouped UCI test partition. On D4_V (1,000 contemporary URLs, Mendeley Data) it reaches 78.00%, with 97.62% precision, 57.40% recall and ROC AUC 0.962. It rarely flags legitimate sites, but it misses many current phishing pages.
+- **Explanations:** the waterfall shows exact SHAP values of the fused DWGF probability. They are the weighted sum of interventional TreeSHAP values of the three models, computed against a 100-row background set.
 
 ---
 
 ## Features
 
-- Detects phishing URLs with high accuracy  
-- Interactive web interface built with Streamlit  
-- Model explanation and interpretability with SHAP visualizations  
-- Easy to run locally or use the hosted app online
-- Downloadable Detection reports
+- Phishing / legitimate decision with the fused phishing probability
+- Interactive web interface built with Streamlit
+- SHAP waterfall and top-5 feature table for every URL
+- Downloadable PDF detection report
+
+---
+
+## Reputation lookups (optional)
+
+Google Safe Browsing and Open PageRank need API keys. Add them as Streamlit secrets (app settings → Secrets) or as environment variables:
+
+```toml
+GOOGLE_SAFE_BROWSING_KEY = "..."
+OPENPAGERANK_API_KEY = "..."
+```
+
+Without keys, these two features are treated as unavailable (value 0) and the app says so in the sidebar.
 
 ---
 
 ## 🚀 How to Run
 
-Clone the repo and install dependencies using one of the following methods:
-
-### Using Conda environment
+Python 3.12 or newer is required (pinned in `requirements.txt`).
 
 ```console
 $ git clone https://github.com/mbs57/Phishing.git
 $ cd Phishing
-$ conda activate phishing_py311
+$ python -m venv .venv && .venv\Scripts\activate      # Windows; use source .venv/bin/activate elsewhere
 $ pip install -r requirements.txt
 $ streamlit run app.py
+```
+
+On Streamlit Community Cloud, choose Python 3.12 under the app's advanced settings.

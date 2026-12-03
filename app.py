@@ -1,19 +1,22 @@
 import streamlit as st
-import joblib
 import shap
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from predict_ensemble import predict_url
+from predict_ensemble import predict_url, CUTOFF, MAPPING, EXTRACTOR_LABEL, UCI_ORDER
+from explain import explain
+import feature_extractor
 import time
 from fpdf import FPDF
 import tempfile
 import os
 from datetime import datetime
 
-# Load model
-xgb = joblib.load("xgb.pkl")
-explainer = shap.TreeExplainer(xgb)
+# Readable extractor names for the model's UCI-coded inputs
+UCI_TO_NAME = {m["uci_name"]: name for name, m in MAPPING.items()}
+DISPLAY_NAMES = [UCI_TO_NAME[f] for f in UCI_ORDER]
 
 # Page setup
 st.set_page_config(page_title="Phishing URL Detector", layout="centered")
@@ -68,6 +71,11 @@ st.sidebar.markdown("""
 
 Built by *Mrinal Basak Shuvo & Team*
 """)
+_missing = [n for n, k in (("Google Safe Browsing", feature_extractor.GOOGLE_API_KEY),
+                           ("Open PageRank", feature_extractor.OPENPAGERANK_API_KEY)) if not k]
+if _missing:
+    st.sidebar.info("Reputation lookups not configured: " + ", ".join(_missing) +
+                    ". These features are treated as unavailable.")
 
 # ======== FORM for URL input + Analyze ========
 with st.form("url_form"):
@@ -78,7 +86,7 @@ with st.form("url_form"):
 if submitted and url:
     start_time = time.time()
     with st.spinner("Analyzing... Please wait"):
-        pred, score, features = predict_url(url, return_features=True)
+        pred, score, features, raw = predict_url(url, return_features=True)
     elapsed_time = round(time.time() - start_time, 2)
 
     phishing_score = round(score * 100)
@@ -90,7 +98,7 @@ if submitted and url:
         "<b>PHISHING 🚫</b>" if pred == 1 else "<b>LEGITIMATE 🛡️</b>"
     )
     st.markdown(f"**Prediction:** <span class='big-font'>{result_text}</span>", unsafe_allow_html=True)
-    st.write(f"**Confidence Score:** {score:.2f}")
+    st.write(f"**Phishing probability (DWGF):** {score:.2f} (flagged as phishing at {CUTOFF:.2f} or above)")
     st.write(f"**Time Taken:** {elapsed_time} sec")
 
     # Confidence bars
@@ -113,19 +121,15 @@ if submitted and url:
 
     # SHAP Waterfall
     st.markdown("### 📊 SHAP Explanation")
-    shap_values = explainer.shap_values(features)
-    shap_vals = shap_values[1] if isinstance(shap_values, list) else shap_values
-
-    if isinstance(explainer.expected_value, (list, np.ndarray)):
-        base_val = explainer.expected_value[1]
-    else:
-        base_val = explainer.expected_value
+    st.caption("Contributions of each feature to the ensemble's phishing probability "
+               "(exact SHAP values of the fused DWGF score). Values are in the UCI coding the model uses.")
+    shap_row, base_val = explain(features)
 
     explanation = shap.Explanation(
-        values=shap_vals[0],
+        values=shap_row,
         base_values=base_val,
-        data=features.iloc[0],
-        feature_names=features.columns
+        data=features.iloc[0].to_numpy(),
+        feature_names=DISPLAY_NAMES
     )
 
     fig = plt.figure(figsize=(10, 6))
@@ -144,14 +148,14 @@ if submitted and url:
 
     # Top 5 features
     st.markdown("### 🔎 Top 5 Features")
-    shap_impact = pd.Series(shap_vals[0], index=features.columns)
+    shap_impact = pd.Series(shap_row, index=DISPLAY_NAMES)
     top5 = shap_impact.abs().sort_values(ascending=False).head(5)
     top5_df = pd.DataFrame({
         "Feature": top5.index,
-        "Input Value": features.iloc[0][top5.index].values,
+        "Extractor reading": [EXTRACTOR_LABEL.get(raw[n], str(raw[n])) for n in top5.index],
         "SHAP Impact": shap_impact[top5.index].values
     }).reset_index(drop=True)
-    st.dataframe(top5_df.style.format({"Input Value": "{:.3f}", "SHAP Impact": "{:.3f}"}))
+    st.dataframe(top5_df.style.format({"SHAP Impact": "{:+.3f}"}))
 
     # Save for PDF
     st.session_state["report_data"] = {
@@ -199,7 +203,7 @@ if st.session_state.get("analysis_done"):
             pdf.set_font("Arial", '', 12)
             pdf.multi_cell(0, 10,
                 f"Prediction: {report['prediction']}\n"
-                f"Confidence Score: {report['score']*100:.2f}%\n"
+                f"Phishing probability (DWGF): {report['score']*100:.2f}%\n"
                 f"Time Taken: {report['elapsed_time']} seconds\n"
                 f"Timestamp: {report['timestamp']}"
             )
@@ -223,18 +227,18 @@ if st.session_state.get("analysis_done"):
 
             pdf.set_font("Arial", 'B', 12)
             pdf.cell(200, 10, txt="Top 5 Contributing Features:", ln=True)
-            pdf.set_font("Arial", '', 12)
+            pdf.set_font("Arial", '', 10)
 
             pdf.set_fill_color(230, 230, 250)
-            pdf.cell(60, 10, "Feature", border=1, fill=True, align='C')
-            pdf.cell(60, 10, "Input Value", border=1, fill=True, align='C')
-            pdf.cell(60, 10, "SHAP Impact", border=1, fill=True, align='C')
+            pdf.cell(85, 10, "Feature", border=1, fill=True, align='C')
+            pdf.cell(55, 10, "Extractor reading", border=1, fill=True, align='C')
+            pdf.cell(40, 10, "SHAP Impact", border=1, fill=True, align='C')
             pdf.ln(10)
 
             for _, row in top5.iterrows():
-                pdf.cell(60, 10, row['Feature'], border=1, align='C')
-                pdf.cell(60, 10, f"{row['Input Value']:.3f}", border=1, align='C')
-                pdf.cell(60, 10, f"{row['SHAP Impact']:.3f}", border=1, align='C')
+                pdf.cell(85, 10, str(row['Feature']), border=1, align='C')
+                pdf.cell(55, 10, str(row['Extractor reading']), border=1, align='C')
+                pdf.cell(40, 10, f"{row['SHAP Impact']:+.3f}", border=1, align='C')
                 pdf.ln(10)
 
             pdf.set_font("Arial", 'I', 10)
@@ -265,5 +269,5 @@ if st.button("🏠 Back to Home"):
 # Footer
 st.markdown("""
 ---
-<center> <sub>Model: Ensemble - DWGF (Dynamic Weighted Gradient Fusion) Created with (RFC, XGBC, LGBM)<br> Built by Mrinal Basak Shuvo & Team</sub> </center>
+<center> <sub>Model: DWGF (Dynamic Weighted Gradient Fusion) of random forest, XGBoost and LightGBM, trained on the 24 UCI features the extractor measures<br> Built by Mrinal Basak Shuvo & Team</sub> </center>
 """, unsafe_allow_html=True)
