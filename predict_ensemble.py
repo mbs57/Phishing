@@ -1,6 +1,6 @@
 """DWGF phishing prediction for one URL.
 
-The model is the deployment-aligned DWGF of the revised paper: random forest, XGBoost and
+The model is the deployment-aligned DWGF of the paper: random forest, XGBoost and
 LightGBM trained on the 24 UCI predictors that the feature extractor also measures, with
 fusion weights and the decision cutoff fitted on held-out calibration rows. The extractor
 codes 1 = phishing indicator, 0 = suspicious/unavailable, -1 = legitimate; each value is
