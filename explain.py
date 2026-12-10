@@ -1,9 +1,11 @@
-"""Exact SHAP explanation of the fused DWGF probability.
+"""TreeSHAP explanation of the fused DWGF probability.
 
 DWGF is a weighted average of the three base-model probabilities, so with interventional
 TreeSHAP on the probability scale and one shared background set the SHAP values of the
 fused score are the same weighted average of the base-model SHAP values. Base value plus
-attributions reproduces the DWGF probability.
+attributions reproduces the DWGF probability. Random-forest attributions are exact Shapley
+values; for XGBoost and LightGBM, SHAP converts log-odds contributions to the probability
+scale, so their individual feature allocations are approximate.
 """
 import numpy as np
 import shap

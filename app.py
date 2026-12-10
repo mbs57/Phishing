@@ -122,7 +122,7 @@ if submitted and url:
     # SHAP Waterfall
     st.markdown("### 📊 SHAP Explanation")
     st.caption("Contributions of each feature to the ensemble's phishing probability "
-               "(exact SHAP values of the fused DWGF score). Values are in the UCI coding the model uses.")
+               "(TreeSHAP values of the fused DWGF score; they add up to the probability shown). Values are in the UCI coding the model uses.")
     shap_row, base_val = explain(features)
 
     explanation = shap.Explanation(
